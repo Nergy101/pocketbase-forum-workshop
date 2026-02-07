@@ -1,235 +1,31 @@
 <script setup lang="ts">
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue';
-import { pb } from './services/pocketbase';
-import { pocketbaseService } from './services/pocketbase.service';
-import type { Note } from './models/note';
+import { ref } from 'vue';
 
-type AuthUser = { id: string; email?: string } | null;
+const checklist = ref([
+  { id: 1, done: false, label: 'Login Form — Email and password fields, call login()' },
+  { id: 2, done: false, label: 'Notes List — Display all notes using getAllNotes(), show title and preview of content' },
+  { id: 3, done: false, label: 'Create Note Form — Title and content inputs, call createNote()' },
+  { id: 4, done: false, label: 'Edit Note Form — Pre-filled with existing data, call updateNote()' },
+  { id: 5, done: false, label: 'Delete Button — Call deleteNote()' },
+]);
 
-// Auth state: we use the raw PocketBase client (pb) for login/logout.
-const user = ref<AuthUser>(pb.authStore.model as AuthUser);
-const email = ref('');
-const password = ref('');
-const authError = ref('');
-const loading = ref(false);
-
-// Notes: we use PocketbaseService for all 5 typed methods: getAll, getOne, create, update, delete.
-const notes = ref<Note[]>([]);
-const newTitle = ref('');
-const newContent = ref('');
-const notesLoading = ref(false);
-const editingNote = ref<Note | null>(null);
-const editTitle = ref('');
-const editContent = ref('');
-
-const isLoggedIn = computed(() => !!user.value);
-const hasNotes = computed(() => notes.value.length > 0);
-
-let unsubscribeAuth: (() => void) | null = null;
-onMounted(() => {
-  user.value = pb.authStore.model as AuthUser;
-  unsubscribeAuth = pb.authStore.onChange(() => {
-    user.value = pb.authStore.model as AuthUser;
-    if (!pb.authStore.model) notes.value = [];
-    else loadNotes();
-  });
-});
-onUnmounted(() => {
-  unsubscribeAuth?.();
-});
-
-watch(
-  () => user.value?.id,
-  (userId) => {
-    if (!userId) {
-      notes.value = [];
-      return;
-    }
-    loadNotes();
-  },
-  { immediate: true }
-);
-
-async function login() {
-  authError.value = '';
-  loading.value = true;
-  try {
-    await pb.collection('users').authWithPassword(email.value, password.value);
-    user.value = pb.authStore.model as AuthUser;
-    await loadNotes();
-  } catch (err: unknown) {
-    authError.value = err instanceof Error ? err.message : 'Login failed';
-  } finally {
-    loading.value = false;
-  }
-}
-
-function logout() {
-  pb.authStore.clear();
-  user.value = null;
-  notes.value = [];
-}
-
-/** PocketbaseService.getAll<T>(collectionName, options?) – typed list. */
-async function loadNotes() {
-  if (!user.value?.id) return;
-  notesLoading.value = true;
-  try {
-    const list = await pocketbaseService.getAll<Note>('notes', {
-      filter: `user = "${user.value.id}"`,
-      sort: '-created',
-    });
-    notes.value = list;
-  } catch (err) {
-    console.error('Failed to load notes', err);
-    notes.value = [];
-  } finally {
-    notesLoading.value = false;
-  }
-}
-
-/** PocketbaseService.create<T>(collectionName, item: Partial<T>). */
-async function addNote() {
-  if (!user.value?.id) return;
-  const title = newTitle.value.trim();
-  const content = newContent.value.trim();
-  if (!title && !content) return;
-  try {
-    await pocketbaseService.create<Note>('notes', {
-      title: title || 'Untitled',
-      content: content || '',
-      user: user.value.id,
-    });
-    newTitle.value = '';
-    newContent.value = '';
-    await loadNotes();
-  } catch (err) {
-    console.error('Failed to create note', err);
-  }
-}
-
-/** PocketbaseService.getOne<T>(collectionName, id, options?) – fetch single note. */
-async function startEdit(noteId: string) {
-  try {
-    const note = await pocketbaseService.getOne<Note>('notes', noteId);
-    editingNote.value = note;
-    editTitle.value = note.title;
-    editContent.value = note.content;
-  } catch (err) {
-    console.error('Failed to load note', err);
-  }
-}
-
-function cancelEdit() {
-  editingNote.value = null;
-}
-
-/** PocketbaseService.update<T>(collectionName, item: T). */
-async function saveNote() {
-  const note = editingNote.value;
-  if (!note) return;
-  const title = editTitle.value.trim();
-  const content = editContent.value.trim();
-  try {
-    await pocketbaseService.update<Note>('notes', {
-      ...note,
-      title: title || 'Untitled',
-      content: content || '',
-    });
-    editingNote.value = null;
-    await loadNotes();
-  } catch (err) {
-    console.error('Failed to update note', err);
-  }
-}
-
-/** PocketbaseService.delete(collectionName, id). */
-async function deleteNote(noteId: string) {
-  if (editingNote.value?.id === noteId) editingNote.value = null;
-  try {
-    await pocketbaseService.delete('notes', noteId);
-    await loadNotes();
-  } catch (err) {
-    console.error('Failed to delete note', err);
-  }
+function toggle(item: { done: boolean }) {
+  item.done = !item.done;
 }
 </script>
 
 <template>
   <div class="page">
-    <header class="header">
-      <h1>PocketNotes</h1>
-      <div v-if="isLoggedIn" class="user-row">
-        <span class="user-email">{{ user?.email ?? 'Logged in' }}</span>
-        <button type="button" class="btn btn-outline" @click="logout">Log out</button>
-      </div>
-    </header>
-
-    <main class="main">
-      <section v-if="!isLoggedIn" class="card login-card">
-        <h2>Log in</h2>
-        <form class="login-form" @submit.prevent="login">
-          <input v-model="email" type="email" placeholder="Email" class="input" />
-          <input v-model="password" type="password" placeholder="Password" class="input" />
-          <p v-if="authError" class="error">{{ authError }}</p>
-          <button type="submit" class="btn btn-primary" :disabled="loading">
-            {{ loading ? 'Signing in…' : 'Sign in' }}
-          </button>
-        </form>
-      </section>
-
-      <section v-else class="card notes-section">
-        <h2>My notes</h2>
-
-        <p v-if="notesLoading" class="muted">Loading notes…</p>
-        <p v-else-if="!hasNotes" class="muted">No notes yet. Add one below.</p>
-        <ul v-else class="notes-list">
-          <li v-for="note in notes" :key="note.id" class="note-item">
-            <div v-if="editingNote?.id === note.id" class="edit-note-inline">
-              <div class="form-row">
-                <label>Title</label>
-                <input v-model="editTitle" type="text" class="input" />
-              </div>
-              <div class="form-row">
-                <label>Content</label>
-                <textarea v-model="editContent" class="input textarea" rows="2" />
-              </div>
-              <div class="note-actions">
-                <button type="button" class="btn btn-primary btn-sm" @click="saveNote">Save</button>
-                <button type="button" class="btn btn-outline btn-sm" @click="cancelEdit">Cancel</button>
-              </div>
-            </div>
-            <template v-else>
-              <strong>{{ note.title }}</strong>
-              <span class="note-content">{{ note.content }}</span>
-              <div class="note-actions">
-                <button type="button" class="btn btn-outline btn-sm" @click="startEdit(note.id)">Edit</button>
-                <button type="button" class="btn btn-outline btn-sm btn-danger" @click="deleteNote(note.id)">Delete</button>
-              </div>
-            </template>
-          </li>
-        </ul>
-
-        <div class="add-note">
-          <p class="comment">PocketbaseService.create&lt;Note&gt;('notes', &#123; title, content, user &#125;)</p>
-          <div class="form-row">
-            <label for="note-title">Title</label>
-            <input id="note-title" v-model="newTitle" type="text" placeholder="Note title" class="input" />
-          </div>
-          <div class="form-row">
-            <label for="note-content">Content</label>
-            <textarea
-              id="note-content"
-              v-model="newContent"
-              placeholder="Note content (optional)"
-              class="input textarea"
-              rows="3"
-            />
-          </div>
-          <button type="button" class="btn btn-primary" @click="addNote">Add note</button>
-        </div>
-      </section>
-    </main>
+    <h1 class="title">PocketNotes</h1>
+    <p class="subtitle">Workshop checklist</p>
+    <ul class="checklist">
+      <li v-for="item in checklist" :key="item.id" class="checklist-item">
+        <label>
+          <input type="checkbox" :checked="item.done" @change="toggle(item)" />
+          <span :class="{ done: item.done }">{{ item.label }}</span>
+        </label>
+      </li>
+    </ul>
   </div>
 </template>
 
@@ -238,200 +34,52 @@ async function deleteNote(noteId: string) {
   font-family: system-ui, -apple-system, sans-serif;
   max-width: 560px;
   margin: 0 auto;
-  padding: 1.5rem;
+  padding: 2rem;
 }
 
-.header {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  margin-bottom: 2rem;
-  padding-bottom: 0.75rem;
-  border-bottom: 1px solid #e5e7eb;
-}
-
-.header h1 {
-  margin: 0;
-  font-size: 1.5rem;
+.title {
+  margin: 0 0 0.25rem;
+  font-size: 1.75rem;
   font-weight: 700;
 }
 
-.user-row {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.user-email {
-  font-size: 0.875rem;
-  color: #6b7280;
-}
-
-.card {
-  background: #f9fafb;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.5rem;
-  padding: 1.5rem;
-}
-
-.card h2 {
-  margin: 0 0 1rem;
-  font-size: 1.125rem;
-}
-
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 0.75rem;
-}
-
-.input {
-  padding: 0.5rem 0.75rem;
-  border: 1px solid #d1d5db;
-  border-radius: 0.375rem;
-  font-size: 1rem;
-}
-
-.input.textarea {
-  resize: vertical;
-  min-height: 2.5rem;
-}
-
-.error {
-  margin: 0;
-  font-size: 0.875rem;
-  color: #dc2626;
-}
-
-.muted {
-  margin: 0 0 1rem;
-  font-size: 0.875rem;
-  color: #6b7280;
-}
-
-.btn {
-  padding: 0.5rem 1rem;
-  border-radius: 0.375rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  cursor: pointer;
-  border: none;
-}
-
-.btn-primary {
-  background: #2563eb;
-  color: white;
-}
-
-.btn-primary:hover:not(:disabled) {
-  background: #1d4ed8;
-}
-
-.btn-primary:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-
-.btn-outline {
-  background: transparent;
-  border: 1px solid #d1d5db;
-  color: #374151;
-}
-
-.btn-outline:hover {
-  background: #f3f4f6;
-}
-
-.notes-list {
-  list-style: none;
+.subtitle {
   margin: 0 0 1.5rem;
+  font-size: 0.9375rem;
+  color: #6b7280;
+}
+
+.checklist {
+  list-style: none;
+  margin: 0;
   padding: 0;
 }
 
-.note-item {
-  padding: 0.75rem;
-  margin-bottom: 0.5rem;
-  background: white;
-  border: 1px solid #e5e7eb;
-  border-radius: 0.375rem;
+.checklist-item {
+  padding: 0.5rem 0;
+  border-bottom: 1px solid #e5e7eb;
 }
 
-.note-item strong {
-  display: block;
-  margin-bottom: 0.25rem;
+.checklist-item:last-child {
+  border-bottom: none;
 }
 
-.note-content {
-  font-size: 0.875rem;
-  color: #4b5563;
-  white-space: pre-wrap;
-}
-
-.note-actions {
+.checklist-item label {
   display: flex;
+  align-items: flex-start;
   gap: 0.5rem;
-  margin-top: 0.5rem;
+  cursor: pointer;
+  font-size: 0.9375rem;
+  line-height: 1.4;
 }
 
-.btn-sm {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
+.checklist-item input[type="checkbox"] {
+  margin-top: 0.2rem;
+  flex-shrink: 0;
 }
 
-.btn-danger {
-  color: #dc2626;
-  border-color: #dc2626;
-}
-
-.btn-danger:hover {
-  background: #fef2f2;
-}
-
-.edit-note-inline .form-row {
-  margin-bottom: 0.5rem;
-}
-
-.edit-note-inline .form-row label {
-  font-size: 0.75rem;
-}
-
-.add-note {
-  padding-top: 1rem;
-  border-top: 1px solid #e5e7eb;
-}
-
-.add-note .form-row {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  margin-bottom: 1rem;
-}
-
-.add-note .form-row label {
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: #374151;
-}
-
-.add-note .input,
-.add-note .textarea {
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.add-note .textarea {
-  min-height: 4rem;
-  resize: vertical;
-}
-
-.add-note .btn {
-  margin-top: 0.25rem;
-}
-
-.comment {
-  font-size: 0.75rem;
-  color: #9ca3af;
-  margin-bottom: 0.5rem;
-  font-family: ui-monospace, monospace;
+.checklist-item .done {
+  color: #6b7280;
+  text-decoration: line-through;
 }
 </style>
