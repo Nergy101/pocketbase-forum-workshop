@@ -1,0 +1,137 @@
+<div class="page">
+  <header class="header">
+    <h1>PocketNotes</h1>
+    @if (isLoggedIn()) {
+      <div class="user-row">
+        <span class="user-email">{{ user()?.email ?? 'Logged in' }}</span>
+        <button type="button" class="btn btn-outline" (click)="logout()">Log out</button>
+      </div>
+    }
+  </header>
+
+  <main class="main">
+    @if (!isLoggedIn()) {
+      <!-- Login form: uses PocketBase auth (pb), not PocketbaseService -->
+      <section class="card login-card">
+        <h2>Log in</h2>
+        <form (ngSubmit)="login()" class="login-form">
+          <input
+            type="email"
+            placeholder="Email"
+            [ngModel]="email()"
+            (ngModelChange)="email.set($event)"
+            name="email"
+            class="input"
+          />
+          <input
+            type="password"
+            placeholder="Password"
+            [ngModel]="password()"
+            (ngModelChange)="password.set($event)"
+            name="password"
+            class="input"
+          />
+          @if (authError()) {
+            <p class="error">{{ authError() }}</p>
+          }
+          <button type="submit" class="btn btn-primary" [disabled]="loading()">
+            {{ loading() ? 'Signing in…' : 'Sign in' }}
+          </button>
+        </form>
+      </section>
+    } @else {
+      <!-- Notes section: uses PocketbaseService.getAll and .create -->
+      <section class="card notes-section">
+        <h2>My notes</h2>
+
+        @if (notesLoading()) {
+          <p class="muted">Loading notes…</p>
+        } @else if (!hasNotes()) {
+          <p class="muted">No notes yet. Add one below.</p>
+        } @else {
+          <ul class="notes-list">
+            @for (note of notes(); track note.id) {
+              <li class="note-item">
+                @if (editingNote()?.id === note.id) {
+                  <div class="edit-note-inline">
+                    <div class="form-row">
+                      <label>Title</label>
+                      <input
+                        type="text"
+                        [ngModel]="editTitle()"
+                        (ngModelChange)="editTitle.set($event)"
+                        class="input"
+                      />
+                    </div>
+                    <div class="form-row">
+                      <label>Content</label>
+                      <textarea
+                        [ngModel]="editContent()"
+                        (ngModelChange)="editContent.set($event)"
+                        class="input textarea"
+                        rows="2"
+                      ></textarea>
+                    </div>
+                    <div class="note-actions">
+                      <button type="button" class="btn btn-primary btn-sm" (click)="saveNote()">
+                        Save
+                      </button>
+                      <button type="button" class="btn btn-outline btn-sm" (click)="cancelEdit()">
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                } @else {
+                  <strong>{{ note.title }}</strong>
+                  <span class="note-content">{{ note.content }}</span>
+                  <div class="note-actions">
+                    <button
+                      type="button"
+                      class="btn btn-outline btn-sm"
+                      (click)="startEdit(note.id)"
+                    >
+                      Edit
+                    </button>
+                    <button
+                      type="button"
+                      class="btn btn-outline btn-sm btn-danger"
+                      (click)="deleteNote(note.id)"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                }
+              </li>
+            }
+          </ul>
+        }
+
+        <div class="add-note">
+          <div class="form-row">
+            <label for="note-title">Title</label>
+            <input
+              id="note-title"
+              type="text"
+              placeholder="Note title"
+              [ngModel]="newTitle()"
+              (ngModelChange)="newTitle.set($event)"
+              class="input"
+            />
+          </div>
+          <div class="form-row">
+            <label for="note-content">Content</label>
+            <textarea
+              id="note-content"
+              placeholder="Note content (optional)"
+              [ngModel]="newContent()"
+              (ngModelChange)="newContent.set($event)"
+              class="input textarea"
+              rows="3"
+            ></textarea>
+          </div>
+          <button type="button" class="btn btn-primary" (click)="addNote()">Add note</button>
+        </div>
+      </section>
+    }
+  </main>
+</div>
