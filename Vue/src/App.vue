@@ -26,16 +26,25 @@ const isLoggedIn = computed(() => !!user.value);
 const hasNotes = computed(() => notes.value.length > 0);
 
 let unsubscribeAuth: (() => void) | null = null;
+/** Realtime: unsubscribe from notes collection (cleanup). */
+const notesUnsubRef = ref<(() => Promise<void>) | null>(null);
+
 onMounted(() => {
   user.value = pb.authStore.model as AuthUser;
   unsubscribeAuth = pb.authStore.onChange(() => {
     user.value = pb.authStore.model as AuthUser;
-    if (!pb.authStore.model) notes.value = [];
-    else loadNotes();
+    if (!pb.authStore.model) {
+      notes.value = [];
+      cleanupNotesRealtime();
+    } else {
+      loadNotes();
+      subscribeNotes();
+    }
   });
 });
 onUnmounted(() => {
   unsubscribeAuth?.();
+  cleanupNotesRealtime();
 });
 
 watch(
@@ -43,12 +52,33 @@ watch(
   (userId) => {
     if (!userId) {
       notes.value = [];
+      cleanupNotesRealtime();
       return;
     }
     loadNotes();
+    subscribeNotes();
   },
   { immediate: true }
 );
+
+/** Subscribe to realtime changes on the notes collection; refetch list on any create/update/delete. */
+function subscribeNotes() {
+  if (notesUnsubRef.value) return;
+  const uid = user.value?.id;
+  if (!uid) return;
+  pb.collection('notes')
+    .subscribe<Note>('*', () => loadNotes(), { filter: `user = "${uid}"` })
+    .then((unsub) => {
+      notesUnsubRef.value = unsub;
+    })
+    .catch((err) => console.error('Realtime subscribe failed', err));
+}
+
+function cleanupNotesRealtime() {
+  const unsub = notesUnsubRef.value;
+  notesUnsubRef.value = null;
+  if (unsub) unsub().catch(() => {});
+}
 
 async function login() {
   authError.value = '';
@@ -65,6 +95,7 @@ async function login() {
 }
 
 function logout() {
+  cleanupNotesRealtime();
   pb.authStore.clear();
   user.value = null;
   notes.value = [];

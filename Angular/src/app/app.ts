@@ -34,19 +34,51 @@ export class App implements OnInit, OnDestroy {
   protected readonly hasNotes = computed(() => this.notes().length > 0);
 
   private unsubscribeAuth: (() => void) | null = null;
+  /** Realtime: unsubscribe from notes collection (cleanup). */
+  private unsubscribeNotes: (() => Promise<void>) | null = null;
 
   ngOnInit(): void {
     this.user.set(pb.authStore.model as { id: string; email?: string } | null);
-    if (this.user()) this.loadNotes();
+    if (this.user()) {
+      this.loadNotes();
+      this.subscribeNotes();
+    }
     this.unsubscribeAuth = pb.authStore.onChange(() => {
       this.user.set(pb.authStore.model as { id: string; email?: string } | null);
-      if (!pb.authStore.model) this.notes.set([]);
-      else this.loadNotes();
+      if (!pb.authStore.model) {
+        this.notes.set([]);
+        this.cleanupNotesRealtime();
+      } else {
+        this.loadNotes();
+        this.subscribeNotes();
+      }
     });
   }
 
   ngOnDestroy(): void {
     this.unsubscribeAuth?.();
+    this.cleanupNotesRealtime();
+  }
+
+  /** Subscribe to realtime changes on the notes collection; refetch list on any create/update/delete. */
+  private async subscribeNotes(): Promise<void> {
+    if (this.unsubscribeNotes) return;
+    try {
+      this.unsubscribeNotes = await pb.collection('notes').subscribe<Note>(
+        '*',
+        () => this.loadNotes(),
+        { filter: `user = "${this.user()?.id ?? ''}"` }
+      );
+    } catch (err) {
+      console.error('Realtime subscribe failed', err);
+    }
+  }
+
+  private cleanupNotesRealtime(): void {
+    if (this.unsubscribeNotes) {
+      this.unsubscribeNotes().catch(() => {});
+      this.unsubscribeNotes = null;
+    }
   }
 
   /** Login using the PocketBase client directly (auth API). */
@@ -65,8 +97,9 @@ export class App implements OnInit, OnDestroy {
     }
   }
 
-  /** Logout: clear the auth store. */
+  /** Logout: clear the auth store and cleanup realtime subscription. */
   protected logout(): void {
+    this.cleanupNotesRealtime();
     pb.authStore.clear();
     this.user.set(null);
     this.notes.set([]);

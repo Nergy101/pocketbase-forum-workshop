@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { pb } from './services/pocketbase';
 import { pocketbaseService } from './services/pocketbase.service';
 import type { Note } from './models/note';
@@ -35,6 +35,28 @@ export default function App() {
       return;
     }
     loadNotes();
+  }, [user?.id]);
+
+  // Realtime: subscribe to notes collection when logged in; cleanup on logout or unmount.
+  const notesUnsubRef = useRef<(() => Promise<void>) | null>(null);
+  useEffect(() => {
+    if (!user?.id) return;
+    notesUnsubRef.current = null;
+    pb.collection('notes')
+      .subscribe<Note>(
+        '*',
+        () => loadNotes(),
+        { filter: `user = "${user.id}"` }
+      )
+      .then((unsub) => {
+        notesUnsubRef.current = unsub;
+      })
+      .catch((err) => console.error('Realtime subscribe failed', err));
+    return () => {
+      const unsub = notesUnsubRef.current;
+      notesUnsubRef.current = null;
+      if (unsub) unsub().catch(() => {});
+    };
   }, [user?.id]);
 
   async function login(e: React.FormEvent) {

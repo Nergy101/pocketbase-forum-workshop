@@ -25,20 +25,54 @@
   const hasNotes = $derived(notes.length > 0);
 
   let unsubscribeAuth: (() => void) | null = null;
+  /** Realtime: unsubscribe from notes collection (cleanup). */
+  let unsubscribeNotes: (() => Promise<void>) | null = null;
 
   onMount(() => {
     user = pb.authStore.model as { id: string; email?: string } | null;
-    if (user?.id) loadNotes();
+    if (user?.id) {
+      loadNotes();
+      subscribeNotes();
+    }
     unsubscribeAuth = pb.authStore.onChange(() => {
       user = pb.authStore.model as { id: string; email?: string } | null;
-      if (!pb.authStore.model) notes = [];
-      else loadNotes();
+      if (!pb.authStore.model) {
+        notes = [];
+        cleanupNotesRealtime();
+      } else {
+        loadNotes();
+        subscribeNotes();
+      }
     });
   });
 
   onDestroy(() => {
     unsubscribeAuth?.();
+    cleanupNotesRealtime();
   });
+
+  /** Subscribe to realtime changes on the notes collection; refetch list on any create/update/delete. */
+  async function subscribeNotes() {
+    if (unsubscribeNotes) return;
+    const uid = user?.id;
+    if (!uid) return;
+    try {
+      unsubscribeNotes = await pb.collection('notes').subscribe<Note>(
+        '*',
+        () => loadNotes(),
+        { filter: `user = "${uid}"` }
+      );
+    } catch (err) {
+      console.error('Realtime subscribe failed', err);
+    }
+  }
+
+  function cleanupNotesRealtime() {
+    if (unsubscribeNotes) {
+      unsubscribeNotes().catch(() => {});
+      unsubscribeNotes = null;
+    }
+  }
 
   /** Login using the PocketBase client directly (auth API). */
   async function login() {
@@ -55,8 +89,9 @@
     }
   }
 
-  /** Logout: clear the auth store. */
+  /** Logout: clear the auth store and cleanup realtime subscription. */
   function logout() {
+    cleanupNotesRealtime();
     pb.authStore.clear();
     user = null;
     notes = [];
